@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Araba Yarışı</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: linear-gradient(to bottom, #0f172a, #111827);
+      color: #fff;
+      font-family: Arial, sans-serif;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+
+    .screen {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    .menu-card {
+      width: min(92vw, 420px);
+      background: rgba(255,255,255,0.08);
+      border: 2px solid rgba(255,255,255,0.12);
+      border-radius: 20px;
+      padding: 28px 20px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+      backdrop-filter: blur(8px);
+    }
+
+    .menu-card h1 {
+      margin: 0 0 10px;
+      font-size: clamp(28px, 6vw, 42px);
+      letter-spacing: 1px;
+    }
+
+    .menu-card p {
+      margin: 0 0 22px;
+      color: #d1d5db;
+      line-height: 1.5;
+      font-size: 15px;
+    }
+
+    .play-btn, .restart-btn {
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(to bottom, #22c55e, #15803d);
+      color: white;
+      font-size: 18px;
+      font-weight: bold;
+      padding: 14px 28px;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(34, 197, 94, 0.35);
+    }
+
+    .play-btn:active, .restart-btn:active {
+      transform: scale(0.98);
+    }
+
+    .game-screen {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+    }
+
+    .wrap {
+      width: min(100%, 440px);
+      text-align: center;
+    }
+
+    canvas {
+      width: 100%;
+      max-width: 420px;
+      aspect-ratio: 9 / 16;
+      height: auto;
+      background: #222;
+      border: 4px solid #444;
+      border-radius: 14px;
+      display: block;
+      margin: 0 auto;
+      touch-action: none;
+    }
+
+    .hud {
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: clamp(14px, 3.5vw, 18px);
+      padding: 0 4px;
+    }
+
+    .restart-btn {
+      margin-top: 12px;
+      width: 100%;
+      font-size: 16px;
+      padding: 12px 14px;
+    }
+
+    .help {
+      margin-top: 8px;
+      font-size: clamp(12px, 3vw, 13px);
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+
+    @media (max-width: 480px) {
+      .wrap {
+        width: 100%;
+      }
+
+      .menu-card {
+        padding: 24px 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Giriş Ekranı -->
+  <div id="startScreen" class="screen">
+    <div class="menu-card">
+      <h1>Araba Yarışı</h1>
+      <p>
+        Trafikteki araçlardan kaç, skorunu artır ve gittikçe hızlanan oyunda
+        mümkün olduğunca uzun süre dayan.
+      </p>
+      <button id="playBtn" class="play-btn">Oyna</button>
+    </div>
+  </div>
+
+  <!-- Oyun Ekranı -->
+  <div id="gameScreen" class="game-screen hidden">
+    <div class="wrap">
+      <canvas id="game" width="360" height="640"></canvas>
+
+      <div class="hud">
+        <div>Skor: <span id="score">0</span></div>
+        <div>Hız: <span id="speed">1.0</span>x</div>
+      </div>
+
+      <button id="restart" class="restart-btn">Yeniden Başlat</button>
+
+      <div class="help">
+        Klavye: ← → veya A / D<br>
+        Telefon: ekranın soluna dokun = sola, sağına dokun = sağa
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const startScreen = document.getElementById("startScreen");
+    const gameScreen = document.getElementById("gameScreen");
+    const playBtn = document.getElementById("playBtn");
+
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const speedEl = document.getElementById("speed");
+    const restartBtn = document.getElementById("restart");
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const ROAD_X = 60;
+    const ROAD_W = 240;
+    const LANE_COUNT = 3;
+    const LANE_W = ROAD_W / LANE_COUNT;
+
+    let gameOver = false;
+    let score = 0;
+    let elapsedFrames = 0;
+    let roadOffset = 0;
+    let baseSpeed = 4;
+    let enemies = [];
+    let spawnCooldown = 0;
+    let playerLane = 1;
+    let animationId = null;
+
+    const player = {
+      w: 46,
+      h: 78,
+      x: ROAD_X + LANE_W * playerLane + (LANE_W - 46) / 2,
+      y: H - 110
+    };
+
+    function roundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function drawRoad() {
+      ctx.fillStyle = "#166534";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#374151";
+      ctx.fillRect(ROAD_X, 0, ROAD_W, H);
+
+      ctx.fillStyle = "#e5e7eb";
+      ctx.fillRect(ROAD_X - 4, 0, 4, H);
+      ctx.fillRect(ROAD_X + ROAD_W, 0, 4, H);
+
+      ctx.fillStyle = "#f8fafc";
+      const dashH = 34;
+      const gap = 24;
+
+      roadOffset += baseSpeed;
+      if (roadOffset > dashH + gap) roadOffset = 0;
+
+      for (let lane = 1; lane < LANE_COUNT; lane++) {
+        const x = ROAD_X + lane * LANE_W - 2;
+        for (let y = -dashH; y < H + dashH; y += dashH + gap) {
+          ctx.fillRect(x, y + roadOffset, 4, dashH);
+        }
+      }
+    }
+
+    function drawCar(x, y, w, h, color, isPlayer = false) {
+      ctx.fillStyle = color;
+      roundRect(x, y, w, h, 10);
+      ctx.fill();
+
+      ctx.fillStyle = isPlayer ? "#bae6fd" : "#fecaca";
+      roundRect(x + 8, y + 10, w - 16, 18, 5);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(255,255,255,0.22)";
+      ctx.fillRect(x + 6, y + h - 22, w - 12, 4);
+
+      ctx.fillStyle = "#111";
+      ctx.fillRect(x - 4, y + 12, 6, 16);
+      ctx.fillRect(x + w - 2, y + 12, 6, 16);
+      ctx.fillRect(x - 4, y + h - 28, 6, 16);
+      ctx.fillRect(x + w - 2, y + h - 28, 6, 16);
+    }
+
+    function spawnEnemy() {
+      const lane = Math.floor(Math.random() * LANE_COUNT);
+      const w = 46;
+      const h = 78;
+      const x = ROAD_X + lane * LANE_W + (LANE_W - w) / 2;
+      const y = -h - 20;
+      const colors = ["#ef4444", "#f97316", "#a855f7", "#0ea5e9", "#e11d48"];
+      const color = colors[Math.floor(Math.random() * colors.length)];
+      enemies.push({ x, y, w, h, lane, color });
+    }
+
+    function isColliding(a, b) {
+      return (
+        a.x < b.x + b.w &&
+        a.x + a.w > b.x &&
+        a.y < b.y + b.h &&
+        a.y + a.h > b.y
+      );
+    }
+
+    function updateEnemies() {
+      for (const e of enemies) {
+        e.y += baseSpeed + 1.5;
+      }
+
+      enemies = enemies.filter(e => e.y < H + 120);
+
+      for (const e of enemies) {
+        if (isColliding(player, e)) {
+          gameOver = true;
+          break;
+        }
+      }
+    }
+
+    function drawEnemies() {
+      for (const e of enemies) {
+        drawCar(e.x, e.y, e.w, e.h, e.color, false);
+      }
+    }
+
+    function updateGame() {
+      elapsedFrames++;
+
+      // Hız zamanla artsın
+      baseSpeed = 4 + Math.min(8, Math.floor(elapsedFrames / 600));
+      speedEl.textContent = (baseSpeed / 4).toFixed(1);
+
+      // Skor yavaş artsın
+      score += 0.2;
+      scoreEl.textContent = Math.floor(score);
+
+      spawnCooldown--;
+      if (spawnCooldown <= 0) {
+        spawnEnemy();
+        const minDelay = 34;
+        const maxDelay = 78;
+        const difficulty = Math.floor(elapsedFrames / 900);
+        spawnCooldown = Math.max(minDelay, maxDelay - difficulty);
+      }
+
+      updateEnemies();
+    }
+
+    function drawGameOver() {
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#fff";
+      ctx.textAlign = "center";
+
+      ctx.font = "bold 38px Arial";
+      ctx.fillText("OYUN BITTI", W / 2, H / 2 - 20);
+
+      ctx.font = "24px Arial";
+      ctx.fillText("Skor: " + Math.floor(score), W / 2, H / 2 + 20);
+
+      ctx.font = "16px Arial";
+      ctx.fillText("Yeniden başlatmak için butona bas", W / 2, H / 2 + 55);
+    }
+
+    function drawFrame() {
+      drawRoad();
+      drawCar(player.x, player.y, player.w, player.h, "#22c55e", true);
+      drawEnemies();
+    }
+
+    function loop() {
+      drawFrame();
+
+      if (!gameOver) {
+        updateGame();
+        animationId = requestAnimationFrame(loop);
+      } else {
+        drawGameOver();
+      }
+    }
+
+    function movePlayer(dir) {
+      if (gameOver) return;
+      playerLane += dir;
+      if (playerLane < 0) playerLane = 0;
+      if (playerLane > LANE_COUNT - 1) playerLane = LANE_COUNT - 1;
+      player.x = ROAD_X + playerLane * LANE_W + (LANE_W - player.w) / 2;
+    }
+
+    function resetGame() {
+      if (animationId) cancelAnimationFrame(animationId);
+
+      gameOver = false;
+      score = 0;
+      elapsedFrames = 0;
+      roadOffset = 0;
+      baseSpeed = 4;
+      enemies = [];
+      spawnCooldown = 0;
+      playerLane = 1;
+
+      player.x = ROAD_X + LANE_W * playerLane + (LANE_W - player.w) / 2;
+
+      scoreEl.textContent = "0";
+      speedEl.textContent = "1.0";
+
+      loop();
+    }
+
+    document.addEventListener("keydown", (e) => {
+      const key = e.key.toLowerCase();
+      if (key === "arrowleft" || key === "a") movePlayer(-1);
+      if (key === "arrowright" || key === "d") movePlayer(1);
+    });
+
+    canvas.addEventListener("touchstart", (e) => {
+      if (gameOver) return;
+      const touchX = e.touches[0].clientX;
+      const rect = canvas.getBoundingClientRect();
+      const x = touchX - rect.left;
+
+      if (x < rect.width / 2) movePlayer(-1);
+      else movePlayer(1);
+
+      e.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener("click", (e) => {
+      if (gameOver) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+
+      if (x < rect.width / 2) movePlayer(-1);
+      else movePlayer(1);
+    });
+
+    restartBtn.addEventListener("click", resetGame);
+
+    playBtn.addEventListener("click", () => {
+      startScreen.classList.add("hidden");
+      gameScreen.classList.remove("hidden");
+      resetGame();
+    });
+  </script>
+</body>
+</html>
